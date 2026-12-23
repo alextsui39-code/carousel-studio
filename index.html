@@ -23,7 +23,20 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<!-- v99: NO apple-mobile-web-app-status-bar-style. The old
+     black-translucent value is deprecated (Apple, WebKit bug
+     317153) and is what made the Home Screen app lose one
+     status-bar height at the BOTTOM: the layout viewport ended
+     ~62pt above the physical foot and iOS painted that strip
+     with the page background — the grey band covering the tab
+     bar in Alex's screenshot (bar foot correctly 21pt from the
+     foot, paint clipped at 814 of 874pt). Without the tag the
+     status bar takes the page colour (theme-color above) and
+     the page ends at the physical foot, so the bar's 21pt foot
+     is real. iOS caches this meta at install time: the old
+     icon must be deleted and the page re-added to Home Screen
+     once for this to take effect; until then the bar simply
+     sits fully visible above the strip instead of under it. -->
 <!-- @onlymoein/liquidglass Alert style parts held back (see v95 block) -->
 <style data-liquidglass="base"></style>
 <style data-liquidglass="menu"></style>
@@ -41,28 +54,14 @@ html, body { background-color: #E6E5EF; }
 }
 html[data-theme="dark"], html[data-theme="dark"] body { background-color: #000000; }
 html[data-theme="light"], html[data-theme="light"] body { background-color: #E6E5EF; }
-/* v98: home-screen app bottom gap. With black-translucent +
-   viewport-fit=cover, iOS launches the standalone app one
-   status-bar height short (Alex's phone, measured from his
-   recording: bar foot 84pt from the screen's foot, i.e. 21pt
-   above a viewport ending 62pt up; WebKit bug 313800 records
-   the same geometry, screen 874 / visualViewport 812 /
-   safe-area-inset-top 62) and no element, fixed or not, is
-   drawn in the strip below that viewport — so the v77
-   negative-bottom compensation could never land the tab bar
-   21pt from the physical foot like Apple Music. Measured fix
-   (github.com/LivingSparks10/ios-pwa-status-bar-gap, device
-   logs: root 100% / 100dvh stays short, root 100vh grows the
-   app to the full screen within ~1s and fires resize): size
-   the root with 100vh in the installed app only, declared
-   here in the head so iOS reads it at launch. Browser tabs
-   and the Muse shell (display-mode: browser) keep height:
-   100%, and the bar's own 21pt foot is unchanged. */
-@media (display-mode: standalone), (display-mode: fullscreen) {
-  /* !important: the base html,body height:100% rule parses
-     after this head style and would otherwise win */
-  html, body { height: 100vh !important; }
-}
+/* v99: the v98 root height:100vh in the installed app is
+   retired. On Alex's phone it did not grow the painted area:
+   fixed elements laid out against the full 874pt, but iOS
+   still painted only down to 814pt and filled the rest with
+   this background, slicing the tab bar in half. The root
+   keeps the base height:100% everywhere; the actual fix is
+   dropping black-translucent (see the meta note above), after
+   which the viewport itself reaches the physical foot. */
 </style>
 <script>
 /* Restore the saved appearance before first paint (no light flash),
@@ -116,12 +115,32 @@ try {
         window.innerHeight >= window.innerWidth) {
       gap = Math.round(window.screen.height - window.innerHeight);
       if (!(gap > 20 && gap <= 90)) gap = 0;
+      /* v99: screen minus innerHeight is only a BOTTOM gap when
+         the viewport is anchored at the top under a translucent
+         status bar (safe-area-inset-top > 0, legacy installs).
+         Without black-translucent the viewport sits below the
+         status bar and already ends at the physical foot, so
+         the same difference is the status bar at the top and
+         must not extend the studio past the foot. */
+      if (gap > 0 && document.body) {
+        var probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;visibility:hidden;' +
+          'padding-top:env(safe-area-inset-top, 0px)';
+        document.body.appendChild(probe);
+        var insetTop = parseFloat(
+          getComputedStyle(probe).paddingTop) || 0;
+        probe.remove();
+        if (insetTop <= 20) gap = 0;
+      }
     }
     document.documentElement.style.setProperty(
       '--standalone-gap', gap + 'px');
     return gap;
   }
   measure();
+  /* the inset probe needs <body>, which does not exist yet when
+     this head script first runs */
+  document.addEventListener('DOMContentLoaded', measure);
   window.addEventListener('resize', measure);
   window.addEventListener('orientationchange', function () {
     setTimeout(measure, 60);
@@ -7305,14 +7324,16 @@ void main() {
   function tabBottom(){
     var cs = getComputedStyle(document.documentElement);
     var v = parseFloat(cs.getPropertyValue('--bottom-padding'));
-    /* v98: the bar's foot is the library's own 21pt, plus the
+    /* v99: the bar's foot is the library's own 21pt, plus the
        Muse shell reserve when there is one. The v77 standalone
-       shortfall is no longer subtracted: iOS draws nothing in
-       the strip below the short standalone viewport, so a
-       negative bottom only clipped the bar; instead the root
-       is 100vh in the installed app (head style), the viewport
-       itself grows to the physical foot, and this same 21pt
-       lands where Apple Music's does. */
+       shortfall is not subtracted (iOS draws nothing in the
+       strip below a short standalone viewport, so a negative
+       bottom only clipped the bar) and the v98 root 100vh is
+       retired (it laid the bar out at the foot but iOS painted
+       only partway, slicing it). Dropping black-translucent
+       makes the viewport itself reach the physical foot once
+       the icon is re-added, and this same 21pt lands where
+       Apple Music's does. */
     return 21 + (isFinite(v) && v > 0 ? v : 0);
   }
   /* v35: restore the @dmkozloff/liquid-glass TabBar exactly as before v34
@@ -12217,9 +12238,27 @@ html[data-theme="dark"] .lg-alert {
 .sheet-backdrop,.drop-overlay{bottom:0!important}
 @media (display-mode: standalone), (display-mode: fullscreen) {
   #view-studio.active{
-    height:calc(100vh - var(--top-zone));
+    height:calc(100svh - var(--top-zone));
   }
 }
+</style>
+<style id="v99-no-grey-band">
+/* v99: Alex, Home Screen app — "是不是只要加至主畫面下面一定會
+   有一個灰色擋住". No: the grey band was the deprecated
+   black-translucent status-bar style (removed in the head),
+   which left the painted viewport one status-bar height
+   short at the bottom; the v98 root 100vh then laid the tab
+   bar out at its correct 21pt foot but iOS painted only down
+   to 814 of 874pt, so the band sliced the bar. Root 100vh is
+   retired (head), the studio takes 100svh in the installed
+   app (above), and --standalone-gap now only counts for
+   legacy installs whose viewport is anchored at the top.
+   After deleting the old icon and re-adding the page once,
+   the viewport reaches the physical foot, the status bar
+   takes the page colour, and the bar sits 21pt from the foot
+   with nothing covering it. On a not-yet-re-added icon the
+   bar stays fully visible above the strip. Library material,
+   sizes and springs untouched. */
 </style>
 </body>
 </html>
